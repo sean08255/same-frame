@@ -57,18 +57,18 @@
     <h2 id="how-title">How it works</h2>
     <ol>
       <li><b>Send the link.</b> Open a booth, then send its link in whatever chat you already use.</li>
-      <li><b>Both press ready.</b> Four shots, one countdown. The booth tells each of you which way to lean.</li>
-      <li><b>Decorate it together.</b> Pick paper, filters and stickers on the same strip at the same time, then each save a copy.</li>
+      <li><b>Both press ready.</b> Four shots, one countdown. The booth tells each of you which way to lean, and films you both getting there.</li>
+      <li><b>Decorate it together.</b> Make your own frame and add stickers on the same strip at the same time, then each save the photo and the video.</li>
     </ol>
   </section>
 
   <section class="privacy" aria-labelledby="privacy-title"><div>
     <h2 id="privacy-title">Where your photos go</h2>
-    <p>Straight from one of you to the other. This site has no accounts and never stores your photos. They live in your two browser tabs, so save your strip before you close the page.</p>
+    <p>Straight from one of you to the other. This site has no accounts and never stores your photos or videos. They live in your two browser tabs, so save what you want before you close the page.</p>
     <details>
       <summary>The technical version</summary>
-      <p>To find each other, both browsers contact PeerJS, a free connection service, which sees your IP addresses and the booth code. They also ask address servers run by Google and Cloudflare for your public IP address. None of them receive your photos or names.</p>
-      <p>The video, photos and stickers are encrypted and sent directly between your devices. That also means the two devices can see each other’s IP address. A few strict networks, like some at work or school, block direct connections, and then the booth can’t open.</p>
+      <p>To find each other, both browsers contact PeerJS, a free connection service, which sees your IP addresses and the booth code. They also ask address servers run by Google and Cloudflare for your public IP address. None of them receive your photos, videos or names.</p>
+      <p>The live video, photos, posing clips and any picture you add as a frame are encrypted and sent directly between your devices. That also means the two devices can see each other’s IP address. A few strict networks, like some at work or school, block direct connections, and then the booth can’t open.</p>
       <p>Anyone with your booth link can step into the empty side, so only send it to your person.</p>
     </details>
   </div></section>
@@ -103,6 +103,7 @@
         <div class="drape"></div>
         <span class="tag"></span>
       </div>
+      <p class="rec" id="rec" hidden>Recording</p>
       <div class="count" id="count" aria-hidden="true"></div>
     </div>
 
@@ -132,6 +133,7 @@
       <div data-panel="ready" hidden>
         <h2 id="ready-title"></h2>
         <p id="ready-text"></p>
+        <label class="check film"><input type="checkbox" id="record" checked> Film us posing too <span>(no sound)</span></label>
         <div class="row ready-row">
           <button class="btn big" id="ready" type="button" aria-pressed="false">I’m ready</button>
           <ul class="lamps" aria-label="Who is ready">
@@ -163,6 +165,10 @@
 
   <div class="bench">
     <div class="easel" id="easel">
+      <div class="mode" id="mode" role="group" aria-label="Photo or posing video" hidden>
+        <button type="button" data-value="photo">Photo</button>
+        <button type="button" data-value="video">Video</button>
+      </div>
       <div class="print" id="print-wrap">
         <canvas id="print" tabindex="0" role="img" aria-label="Your print"></canvas>
         <div class="grip" id="grip" hidden>
@@ -174,7 +180,8 @@
     <section class="plate kit" aria-label="Decorate">
       <div class="tabs" role="tablist" aria-label="Decorate">
         <button role="tab" id="tab-layout" aria-controls="pane-layout" aria-selected="true">Layout</button>
-        <button role="tab" id="tab-look" aria-controls="pane-look" aria-selected="false" tabindex="-1">Look</button>
+        <button role="tab" id="tab-frame" aria-controls="pane-frame" aria-selected="false" tabindex="-1">Frame</button>
+        <button role="tab" id="tab-look" aria-controls="pane-look" aria-selected="false" tabindex="-1">Filter</button>
         <button role="tab" id="tab-stickers" aria-controls="pane-stickers" aria-selected="false" tabindex="-1">Stickers</button>
         <button role="tab" id="tab-words" aria-controls="pane-words" aria-selected="false" tabindex="-1">Words</button>
         <button role="tab" id="tab-shots" aria-controls="pane-shots" aria-selected="false" tabindex="-1">Shots</button>
@@ -189,11 +196,27 @@
           </div>
         </div>
 
+        <div role="tabpanel" id="pane-frame" aria-labelledby="tab-frame" hidden>
+          <h3>Start from</h3>
+          <div class="choices presets" id="presets" role="group" aria-label="Ready-made frames"></div>
+          <h3 id="frame-title">Colour</h3>
+          <div class="colours" id="frame-colours" role="group" aria-label="Frame colour"></div>
+          <h3>Pattern</h3>
+          <div class="choices presets" id="patterns" role="group" aria-label="Pattern"></div>
+          <input type="file" id="picture-file" accept="image/*" hidden>
+          <p class="error" id="picture-note" role="alert"></p>
+          <div id="tint-wrap">
+            <h3>Pattern colour</h3>
+            <div class="colours" id="tints" role="group" aria-label="Pattern colour"></div>
+          </div>
+          <h3><label for="edge">Border</label></h3>
+          <div class="edge"><span>Thin</span><input type="range" id="edge" min="0.4" max="2" step="0.1" value="1"><span>Thick</span></div>
+          <h3>Photo edges</h3>
+          <div class="choices words" id="shapes" role="group" aria-label="Photo edges"></div>
+        </div>
+
         <div role="tabpanel" id="pane-look" aria-labelledby="tab-look" hidden>
-          <h3>Filter</h3>
           <div class="choices filters" id="filters" role="group" aria-label="Filter"></div>
-          <h3>Paper</h3>
-          <div class="choices papers" id="papers" role="group" aria-label="Paper"></div>
         </div>
 
         <div role="tabpanel" id="pane-stickers" aria-labelledby="tab-stickers" hidden>
@@ -213,6 +236,8 @@
           <input id="caption" type="text" maxlength="48" autocomplete="off">
           <h3>Lettering</h3>
           <div class="choices words" id="fonts" role="group" aria-label="Lettering"></div>
+          <h3>Lettering colour</h3>
+          <div class="colours" id="inks" role="group" aria-label="Lettering colour"></div>
           <h3>Date</h3>
           <div class="choices words" id="dates" role="group" aria-label="Date"></div>
         </div>
