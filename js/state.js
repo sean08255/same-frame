@@ -1,6 +1,6 @@
 // Everything the page knows, in one place. Nothing here is saved to a server.
 
-import { LAYOUTS, FILTERS, FONTS, PAPERS } from './render.js';
+import { LAYOUTS, FILTERS, FONTS, PATTERNS, SHAPES, PRESETS } from './render.js';
 import { STICKERS } from './stickers.js';
 
 export const $ = (sel, root = document) => root.querySelector(sel);
@@ -9,7 +9,12 @@ export const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
 export const freshLook = () => ({
   layout: 'strip',
   filter: 'booth',
-  paper: 'cream',
+  frame: PRESETS.cream.frame,
+  pattern: 'none',
+  tint: PRESETS.cream.tint, // the pattern's colour
+  edge: 1, // border width
+  shape: 'square', // photo edges
+  text: '', // lettering colour, empty means pick one that's easy to read
   mirror: false,
   caption: '',
   font: 'sign',
@@ -32,6 +37,9 @@ export const S = {
   linkState: '',
   shots: [null, null, null, null], // { id, host: {buf, img}, guest: {buf, img} }
   retake: null,
+  clips: new Map(), // posing recordings, see video.js
+  clipAt: 0, // when the last piece of one arrived
+  picture: null, // { id, buf, img } when the frame is someone's own picture
   look: freshLook(),
   stickers: freshStickers(),
   rev: 0, // counts edits, so the fuller print wins after a reconnect
@@ -47,6 +55,7 @@ export const here = () => Boolean(S.link?.live && S.met);
 // ---- never trust what comes over the wire ----
 
 const oneOf = (value, options, fallback) => (Object.hasOwn(options, value) ? value : fallback);
+const hex = (value, fallback) => (/^#[0-9a-f]{6}$/i.test(value) ? value.toLowerCase() : fallback);
 const DATES = { date: 1, clocks: 1, none: 1 };
 const KINDS = new Set(STICKERS.map((s) => s.kind));
 
@@ -55,7 +64,12 @@ export function cleanLook(raw, base = S.look) {
   return {
     layout: oneOf(v.layout, LAYOUTS, base.layout),
     filter: oneOf(v.filter, FILTERS, base.filter),
-    paper: oneOf(v.paper, PAPERS, base.paper),
+    frame: hex(v.frame, base.frame),
+    pattern: oneOf(v.pattern, PATTERNS, base.pattern),
+    tint: hex(v.tint, base.tint),
+    edge: Number.isFinite(v.edge) ? Math.min(2, Math.max(0.4, v.edge)) : 1,
+    shape: oneOf(v.shape, SHAPES, base.shape),
+    text: v.text === '' ? '' : hex(v.text, base.text),
     font: oneOf(v.font, FONTS, base.font),
     date: oneOf(v.date, DATES, base.date),
     mirror: Boolean(v.mirror),

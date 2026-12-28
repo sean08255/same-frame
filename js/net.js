@@ -23,6 +23,12 @@ const CONNECT_LIMIT = 15000;
 
 export const now = () => performance.timeOrigin + performance.now();
 
+/** File contents can arrive as either kind of byte array. */
+export function bytes(raw) {
+  if (raw instanceof ArrayBuffer) return raw;
+  return ArrayBuffer.isView(raw) ? raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength) : null;
+}
+
 export function newCode() {
   const out = [];
   while (out.length < CODE_LENGTH) {
@@ -59,6 +65,7 @@ export class Link {
     this.met = false;
     this.closed = false;
     this.samples = [];
+    this.waiting = []; // big extras, sent when the line is quiet
     this.offset = 0; // host clock minus our clock
     this.openPeer();
     this.beat = setInterval(() => this.tick(), BEAT);
@@ -271,6 +278,20 @@ export class Link {
     }
   }
 
+  // For the posing clips: only a little at a time goes out, so photos and
+  // heartbeats never get stuck behind them on a slow connection.
+  sendLater(msgs) {
+    this.waiting.push(...msgs);
+    if (!this.pump) this.pump = setInterval(() => this.trickle(), 40);
+  }
+
+  trickle() {
+    while (this.waiting.length && this.conn?.open && (this.conn.dataChannel?.bufferedAmount || 0) < 64000) {
+      this.send(this.waiting.shift());
+    }
+    if (!this.waiting.length) this.pump = clearInterval(this.pump);
+  }
+
   sendPing() {
     this.send({ t: 'ping', a: now() });
   }
@@ -295,6 +316,7 @@ export class Link {
   }
 
   dropConn() {
+    this.waiting = []; // whatever is missing gets sent again after the next hello
     const { conn, call } = this;
     this.conn = null;
     this.call = null;
@@ -315,6 +337,7 @@ export class Link {
     this.send({ t: 'bye' });
     this.closed = true;
     clearInterval(this.beat);
+    clearInterval(this.pump);
     clearTimeout(this.retryTimer);
     const { peer } = this;
     // Give "bye" a moment to leave before hanging up.

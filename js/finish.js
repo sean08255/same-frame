@@ -1,9 +1,11 @@
 // Decorating and saving. Every change is sent to the other screen, so both
 // people are always working on the same print.
 
-import { LAYOUTS, FILTERS, PAPERS, FONTS, drawPrint, drawCell } from './render.js';
+import { LAYOUTS, FILTERS, FONTS, PRESETS, PATTERNS, SHAPES, COLOURS, plan, drawPrint, drawCell, drawFrame } from './render.js';
 import { STICKERS, drawSticker } from './stickers.js';
 import { encodeGif } from './gif.js';
+import { Reel, makeVideo, clipShare, FPS } from './video.js';
+import { toImage } from './camera.js';
 import { $, $$, S, people, complete, partnerName, here } from './state.js';
 
 const GIF_BEAT = 600;
@@ -16,6 +18,10 @@ let gifTimer = null;
 let queued = false;
 let thumbsFor = '';
 let busy = false;
+let mode = 'photo'; // or 'video': what the preview shows and Save saves
+let intro = ''; // 'wait', then 'play': the posing video runs once by itself
+let rolling = false;
+let made = { of: '', file: null }; // the last file, so sharing it again is instant
 let startRetake = () => {};
 let nextId = 0;
 let tabNow = 'layout';
@@ -34,19 +40,50 @@ const printJob = (pick) => ({
   stickers: S.stickers,
   people: people(),
   taken: Math.max(...S.shots.map((s) => s?.id || 0)),
+  picture: S.picture?.img,
   pick,
 });
 
 // ---- changes, shared with the other screen ----
 
-function edit(key, value) {
-  if (S.look[key] === value) return;
-  S.look = { ...S.look, [key]: value };
+function edit(changes) {
+  if (Object.entries(changes).every(([key, value]) => S.look[key] === value)) return;
+  S.look = { ...S.look, ...changes };
   S.rev++;
   S.saved = false;
-  S.link?.send({ t: 'edit', look: { [key]: value }, rev: S.rev });
-  if (key === 'layout') select(null);
+  S.link?.send({ t: 'edit', look: changes, rev: S.rev });
+  if (changes.layout) select(null);
   paintFinish();
+}
+
+// Someone's own picture as the frame. Shrunk here, then sent to the other screen.
+async function usePicture(file) {
+  const note = $('#picture-note');
+  note.textContent = '';
+  try {
+    const img = await toImage(file);
+    const k = Math.min(1, 2000 / Math.max(img.naturalWidth, img.naturalHeight));
+    const c = blank(Math.round(img.naturalWidth * k), Math.round(img.naturalHeight * k));
+    const x = c.getContext('2d');
+    x.fillStyle = '#ffffff';
+    x.fillRect(0, 0, c.width, c.height);
+    x.drawImage(img, 0, 0, c.width, c.height);
+    const buf = await (await new Promise((done) => c.toBlob(done, 'image/jpeg', 0.86))).arrayBuffer();
+    S.picture = { id: `${S.role}${Date.now().toString(36)}`, buf, img: await toImage(buf) };
+    S.link?.send({ t: 'picture', id: S.picture.id, buf });
+    if (S.look.pattern === 'picture') {
+      S.rev++;
+      S.saved = false;
+      paintFinish();
+    } else edit({ pattern: 'picture' });
+  } catch {
+    note.textContent = 'That picture wouldn’t open. Try a JPG or PNG.';
+  }
+}
+
+function pickPattern(name) {
+  if (name === 'picture' && (!S.picture || S.look.pattern === 'picture')) $('#picture-file').click();
+  else edit({ pattern: name });
 }
 
 let sending = null;
@@ -239,17 +276,65 @@ function fit() {
   return { w: Math.floor(L.w * k), h: Math.floor(L.h * k) };
 }
 
+const sharpness = (width) => Math.min(2, Math.max(0.5, (width * (devicePixelRatio || 1)) / layout().w));
+
+// ---- the posing video, playing in the print ----
+
+const playing = () => mode === 'video' || intro === 'play';
+
+async function roll() {
+  if (rolling) return;
+  rolling = true;
+  const reel = new Reel(S.clips);
+  let start = performance.now();
+  while (S.screen === 'finish' && complete() && playing()) {
+    const from = performance.now();
+    const long = Reel.length(S.look);
+    if (intro === 'play' && from - start >= long) {
+      intro = '';
+      start = from;
+      continue;
+    }
+    // Saving needs the whole phone, so hold still meanwhile.
+    if (!busy) await reel.draw(canvas, printJob(S.look.pick), (from - start) % long, sharpness(canvas.clientWidth)).catch(() => {});
+    await new Promise((r) => setTimeout(r, Math.max(8, 1000 / FPS - (performance.now() - from))));
+  }
+  reel.close();
+  rolling = false;
+  paintFinish();
+}
+
+function drawMode() {
+  const share = clipShare(S.clips, S.shots);
+  // Pieces that stopped coming aren't worth waiting for: those shots just hold still.
+  const waiting = share < 1 && here() && Date.now() - S.clipAt < 6000;
+  if (waiting) setTimeout(paintFinish, 6100);
+  if (!share && mode === 'video') mode = 'photo';
+  const box = $('#mode');
+  box.hidden = !share || zoomed();
+  $('#easel').classList.toggle('with-mode', !box.hidden);
+  press('#mode', mode);
+  const button = $('[data-value="video"]', box);
+  button.disabled = waiting;
+  button.textContent = waiting ? `Video ${Math.floor(share * 100)}%` : 'Video';
+  if (intro === 'wait' && share && !waiting) intro = matchMedia('(prefers-reduced-motion: reduce)').matches ? '' : 'play';
+}
+
 function draw() {
   const L = layout();
   const easel = $('#easel');
+  easel.dataset.layout = S.look.layout;
+  drawMode();
   easel.classList.toggle('zoomed', zoomed());
   const size = fit();
   if (size.w < 1 || size.h < 1) return;
   const look = S.look;
   canvas.style.width = `${size.w}px`;
   canvas.style.height = `${size.h}px`;
-  const sharp = Math.min(2, Math.max(0.5, (size.w * (devicePixelRatio || 1)) / L.w));
-  drawPrint(canvas, printJob(look.layout === 'gif' ? gifFrame : look.pick), sharp);
+  const beside = (easel.clientWidth - size.w) / 2 - $('#mode').offsetWidth - 16;
+  $('#mode').style.left = look.layout === 'strip' ? `${Math.max(6, beside)}px` : '';
+  if (playing()) roll();
+  else if (!rolling) drawPrint(canvas, printJob(look.layout === 'gif' ? gifFrame : look.pick), sharpness(size.w));
 
   if (zoomed() && lookAt !== null) easel.scrollTop = lookAt * size.h - easel.clientHeight / 2;
   lookAt = null;
@@ -272,14 +357,14 @@ function draw() {
 
   press('#layouts', look.layout);
   press('#filters', look.filter);
-  press('#papers', look.paper);
+  drawFrameTab();
   press('#fonts', look.font);
   press('#dates', look.date);
   press('#picks', String(look.pick));
   $('#pick-wrap').hidden = look.layout !== 'card';
   $('#mirror').checked = look.mirror;
   if (document.activeElement !== $('#caption')) $('#caption').value = look.caption;
-  if (!busy) $('#save').textContent = SAVE_NAMES[look.layout];
+  if (!busy) $('#save').textContent = mode === 'video' ? 'Save video' : SAVE_NAMES[look.layout];
 
   const together = here();
   $('#with').classList.toggle('here', together);
@@ -302,6 +387,36 @@ function draw() {
     clearInterval(gifTimer);
     gifTimer = null;
   }
+}
+
+function drawFrameTab() {
+  const { frame, pattern, tint, edge, shape, text } = S.look;
+  const preset = Object.keys(PRESETS).find((k) =>
+    Object.entries(PRESETS[k]).every(([key, v]) => key === 'label' || (key === 'tint' && pattern === 'none') || S.look[key] === v));
+  press('#presets', preset);
+  press('#patterns', pattern);
+  press('#shapes', shape);
+  paintColours('#frame-colours', frame);
+  paintColours('#tints', tint);
+  paintColours('#inks', text);
+  $('#tint-wrap').hidden = pattern === 'none' || pattern === 'picture';
+  $('#edge').value = edge;
+  $('#frame-title').textContent = pattern === 'picture' ? 'Colour behind the words' : 'Colour';
+  $('#patterns [data-value="picture"]').lastChild.textContent = pattern === 'picture' ? 'Change it' : 'My picture';
+  const id = `${frame}${tint}${S.picture?.id}`;
+  if (id === patternsFor) return;
+  patternsFor = id;
+  for (const b of $$('#patterns button')) $('canvas', b).replaceWith(frameArt({ frame, tint, text: '', pattern: b.dataset.value }));
+}
+let patternsFor = '';
+
+function paintColours(box, value) {
+  press(box, value);
+  const custom = $('.any', $(box));
+  const own = Boolean(value) && !Object.hasOwn(COLOURS, value);
+  custom.classList.toggle('on', own);
+  custom.style.setProperty('--own', own ? value : 'transparent');
+  if (value && document.activeElement !== $('input', custom)) $('input', custom).value = value;
 }
 
 const press = (box, value) => {
@@ -350,14 +465,15 @@ function layoutArt(name) {
   x.strokeStyle = '#24110e';
   x.lineWidth = 3 / k;
   x.strokeRect(0, 0, L.w, L.h);
-  for (const [cx, cy, w, h] of L.cells) {
+  const { cells } = plan(name);
+  for (const [cx, cy, w, h] of cells) {
     x.fillStyle = '#a3161f';
     x.fillRect(cx, cy, w / 2, h);
     x.fillStyle = '#17534f';
     x.fillRect(cx + w / 2, cy, w / 2, h);
   }
   if (name === 'gif') {
-    const [cx, cy, w, h] = L.cells[0];
+    const [cx, cy, w, h] = cells[0];
     x.fillStyle = '#ffc64a';
     x.beginPath();
     x.moveTo(cx + w * 0.4, cy + h * 0.28);
@@ -368,13 +484,13 @@ function layoutArt(name) {
   return c;
 }
 
-function paperArt(name) {
+function frameArt(look) {
   const c = blank(144, 96);
   c.style.width = '72px';
   c.style.borderRadius = '3px';
   c.style.boxShadow = '0 0 0 1px rgba(36,17,14,.25)';
   const x = c.getContext('2d');
-  PAPERS[name].draw(x, 144, 96, 22);
+  drawFrame(x, 144, 96, look, { u: 22, m: 22, picture: S.picture?.img });
   x.fillStyle = '#7d8a86';
   x.fillRect(24, 22, 96, 52);
   x.fillStyle = '#5b6b67';
@@ -382,10 +498,46 @@ function paperArt(name) {
   return c;
 }
 
+/** Ready colours, plus a picker for any other. */
+function colours(box, name, pick, auto) {
+  const all = Object.entries(COLOURS).map(([value, label]) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.dataset.value = value;
+    b.style.background = value;
+    b.title = label;
+    b.setAttribute('aria-label', label);
+    b.addEventListener('click', () => pick(value));
+    return b;
+  });
+  if (auto) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.dataset.value = '';
+    b.className = 'auto';
+    b.textContent = 'Auto';
+    b.addEventListener('click', () => pick(''));
+    all.unshift(b);
+  }
+  const any = document.createElement('label');
+  any.className = 'any';
+  any.title = 'Any colour';
+  const input = Object.assign(document.createElement('input'), { type: 'color' });
+  input.setAttribute('aria-label', `${name}: any colour`);
+  input.addEventListener('input', () => pick(input.value));
+  any.append(input);
+  $(box).append(...all, any);
+}
+
 // ---- tabs ----
 
 function openTab(name) {
   tabNow = name;
+  if (zoomed()) {
+    // Stickers go on a still print.
+    mode = 'photo';
+    intro = '';
+  }
   for (const tab of $$('[role="tab"]')) {
     const on = tab.id === `tab-${name}`;
     tab.setAttribute('aria-selected', on);
@@ -398,8 +550,19 @@ function openTab(name) {
 // ---- saving ----
 
 async function makeFile() {
+  const of = JSON.stringify([mode, S.look, S.stickers[S.look.layout], S.picture?.id, S.shots.map((s) => s.id), clipShare(S.clips, S.shots)]);
+  if (made.of !== of) made = { of, file: await buildFile() };
+  return made.file;
+}
+
+async function buildFile() {
   const { look } = S;
   const day = new Date().toLocaleDateString('en-CA');
+  if (mode === 'video') {
+    return makeVideo(S.clips, printJob(look.pick), `same-frame-video-${day}`, (part) => {
+      $('#save').textContent = `Making your video ${Math.round(part * 100)}%`;
+    });
+  }
   if (look.layout === 'gif') {
     const frames = [];
     const c = document.createElement('canvas');
@@ -421,17 +584,23 @@ async function withFile(use) {
   if (busy) return;
   busy = true;
   const note = $('#save-note');
-  $('#save').textContent = S.look.layout === 'gif' ? 'Making your GIF' : 'Making your print';
+  $('#save').textContent = mode === 'video' ? 'Making your video' : S.look.layout === 'gif' ? 'Making your GIF' : 'Making your print';
   $('#save').disabled = true;
+  $('#share').disabled = true;
+  $('#mode').inert = true;
   note.textContent = '';
   try {
     await new Promise((r) => setTimeout(r, 30)); // let the button update first
     note.textContent = (await use(await makeFile())) || '';
   } catch (err) {
-    if (err.name !== 'AbortError') note.textContent = 'That didn’t save. Try once more.';
+    // Browsers only allow sharing right after a tap, and a video takes longer than that.
+    if (err.name === 'NotAllowedError' && made.file) note.textContent = 'It’s ready. Press share once more.';
+    else if (err.name !== 'AbortError') note.textContent = 'That didn’t save. Try once more.';
   } finally {
     busy = false;
     $('#save').disabled = false;
+    $('#share').disabled = false;
+    $('#mode').inert = false;
     paintFinish();
   }
 }
@@ -451,6 +620,9 @@ function download(file) {
 export function enterFinish() {
   selected = null;
   gifFrame = 0;
+  mode = 'photo';
+  intro = 'wait';
+  made = { of: '', file: null };
   $('#save-note').textContent = '';
   paintFinish();
 }
@@ -459,18 +631,42 @@ export function leaveFinish() {
   clearInterval(gifTimer);
   gifTimer = null;
   selected = null;
+  intro = '';
 }
 
 export function setupFinish(hooks) {
   startRetake = hooks.startRetake;
 
-  choices('#layouts', Object.fromEntries(Object.entries(LAYOUTS).map(([k, v]) => [k, v.label])), (v) => edit('layout', v), layoutArt);
-  choices('#filters', FILTERS, (v) => edit('filter', v), () => blank(150, 100));
-  choices('#papers', Object.fromEntries(Object.entries(PAPERS).map(([k, v]) => [k, v.label])), (v) => edit('paper', v), paperArt);
-  choices('#fonts', Object.fromEntries(Object.entries(FONTS).map(([k, v]) => [k, v.label])), (v) => edit('font', v));
-  choices('#dates', DATES, (v) => edit('date', v));
+  choices('#layouts', Object.fromEntries(Object.entries(LAYOUTS).map(([k, v]) => [k, v.label])), (v) => edit({ layout: v }), layoutArt);
+  choices('#filters', FILTERS, (v) => edit({ filter: v }), () => blank(150, 100));
+  const labels = (all) => Object.fromEntries(Object.entries(all).map(([k, v]) => [k, v.label]));
+  choices('#presets', labels(PRESETS), (v) => {
+    const { label, ...look } = PRESETS[v];
+    edit(look);
+  }, (v) => frameArt(PRESETS[v]));
+  choices('#patterns', labels(PATTERNS), pickPattern, () => blank(144, 96));
+  choices('#shapes', SHAPES, (v) => edit({ shape: v }));
+  colours('#frame-colours', 'Frame colour', (v) => edit({ frame: v }));
+  colours('#tints', 'Pattern colour', (v) => edit({ tint: v }));
+  colours('#inks', 'Lettering colour', (v) => edit({ text: v }), true);
+  $('#edge').addEventListener('input', (e) => edit({ edge: Number(e.target.value) }));
+  $('#picture-file').addEventListener('change', (e) => {
+    if (e.target.files[0]) usePicture(e.target.files[0]);
+    e.target.value = '';
+  });
+  for (const b of $$('#mode button')) {
+    b.addEventListener('click', () => {
+      mode = b.dataset.value;
+      intro = '';
+      paintFinish();
+    });
+  }
+  // Once you start decorating, the video no longer starts by itself.
+  $('.bench').addEventListener('pointerdown', () => intro === 'wait' && (intro = ''));
+  choices('#fonts', Object.fromEntries(Object.entries(FONTS).map(([k, v]) => [k, v.label])), (v) => edit({ font: v }));
+  choices('#dates', DATES, (v) => edit({ date: v }));
   const shots = { 0: 'Shot 1', 1: 'Shot 2', 2: 'Shot 3', 3: 'Shot 4' };
-  choices('#picks', shots, (v) => edit('pick', Number(v)), () => blank(150, 100));
+  choices('#picks', shots, (v) => edit({ pick: Number(v) }), () => blank(150, 100));
   choices('#retakes', { 0: 'Retake 1', 1: 'Retake 2', 2: 'Retake 3', 3: 'Retake 4' }, (v) => here() && startRetake([Number(v)]), () => blank(150, 100));
   for (const b of $$('#fonts button')) {
     b.style.fontFamily = `${FONTS[b.dataset.value].css}, sans-serif`;
@@ -500,9 +696,9 @@ export function setupFinish(hooks) {
     paintFinish();
   });
 
-  $('#caption').addEventListener('input', (e) => edit('caption', e.target.value));
+  $('#caption').addEventListener('input', (e) => edit({ caption: e.target.value }));
   $('#caption').addEventListener('blur', paintFinish);
-  $('#mirror').addEventListener('change', (e) => edit('mirror', e.target.checked));
+  $('#mirror').addEventListener('change', (e) => edit({ mirror: e.target.checked }));
   for (const b of $$('#sticker-tools button')) b.addEventListener('click', () => TOOLS[b.dataset.do]());
 
   const tabs = $$('[role="tab"]');

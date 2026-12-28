@@ -1,16 +1,17 @@
 // The booth itself: getting in, the shared countdown, and swapping photos.
 
-import { Link, newCode, cleanCode, prettyCode } from './net.js';
+import { Link, newCode, cleanCode, prettyCode, bytes } from './net.js';
 import { openCamera, listCameras, capture, toImage } from './camera.js';
-import { drawCell, forgetCells } from './render.js';
+import { drawCell } from './render.js';
 import {
   $, $$, S, other, people, complete, partnerName, here,
   freshLook, freshStickers, cleanLook, cleanSticker, cleanStickers, cleanPerson,
 } from './state.js';
+import { CLIP, recordClip, packets, addFrames, clipFor, clipDone, dropOldClips } from './video.js';
 import { setupFinish, paintFinish, enterFinish, leaveFinish } from './finish.js';
 
-const POSE = 3000; // time to read the pose
 const COUNT = 3000;
+const POSE = CLIP - COUNT; // time to read the pose
 const HOLD = 1500; // look at the shot you just took
 const STEP = POSE + COUNT + HOLD;
 const ARRIVAL_LIMIT = 20000;
@@ -36,6 +37,7 @@ let round = 0;
 let theirVideo = false;
 let wakeLock = null;
 let soundOn = true;
+let recordOn = true; // either person can turn the posing video off
 const halves = new Map(); // photos still waiting for their other half
 
 // ---- small helpers ----
@@ -212,6 +214,9 @@ function openLink() {
           t: 'hello',
           ...S.me,
           have: S.shots.map((s) => s?.id || 0),
+          clips: S.shots.map((s, i) => ['host', 'guest'].filter((side) => s && clipDone(clipFor(S.clips, i, s.id, side)))),
+          picture: S.picture?.id || '',
+          record: recordOn,
           rev: S.rev,
         });
       },
@@ -237,6 +242,15 @@ function hear(msg) {
     case 'shoot':
       if (S.role === 'guest') runShoot(msg);
       return;
+    case 'record':
+      recordOn = Boolean(msg.on);
+      return paint();
+    case 'clip':
+      addFrames(S.clips, msg);
+      S.clipAt = Date.now();
+      return paintFinish();
+    case 'picture':
+      return hearPicture(msg);
     case 'photo':
       return addHalf(msg.i, msg.id, msg.side, msg.buf);
     case 'stop':
@@ -285,6 +299,15 @@ function hear(msg) {
   }
 }
 
+async function hearPicture({ id, buf: raw }) {
+  const buf = bytes(raw);
+  if (!buf || buf.byteLength > 4e6) return;
+  try {
+    S.picture = { id: String(id).slice(0, 40), buf, img: await toImage(buf) };
+    paintFinish();
+  } catch {}
+}
+
 // Both ends say hello each time they connect, and fill in what the other is
 // missing. That is how a reloaded page gets its photos back.
 function meet(msg) {
@@ -298,7 +321,17 @@ function meet(msg) {
     if (!shot || shot.id <= (have[i] || 0)) return;
     for (const side of ['host', 'guest']) S.link.send({ t: 'photo', i, id: shot.id, side, buf: shot[side].buf });
   });
+  S.shots.forEach((shot, i) => {
+    if (!shot || shot.id < (have[i] || 0)) return;
+    const got = shot.id === have[i] && Array.isArray(msg.clips?.[i]) ? msg.clips[i] : [];
+    for (const side of ['host', 'guest']) {
+      const clip = clipFor(S.clips, i, shot.id, side);
+      if (clipDone(clip) && !got.includes(side)) S.link.sendLater(packets(i, shot.id, side, clip.frames));
+    }
+  });
+  if (S.role === 'guest' && typeof msg.record === 'boolean') recordOn = msg.record;
   if (S.rev > (msg.rev | 0) || (S.rev && S.rev === msg.rev && S.role === 'host')) {
+    if (S.picture && msg.picture !== S.picture.id) S.link.send({ t: 'picture', id: S.picture.id, buf: S.picture.buf });
     S.link.send({ t: 'print', look: S.look, stickers: S.stickers, rev: S.rev });
   }
   if (complete() && S.screen === 'booth') goFinish();
@@ -330,6 +363,7 @@ function tryLaunch() {
     id: Math.round(at),
     at,
     list,
+    rec: recordOn,
     poses: list.map((i, k) => (S.retake ? (start + k) % POSES.length : (i + (round ? 4 : 0)) % POSES.length)),
   };
   round++;
@@ -337,15 +371,16 @@ function tryLaunch() {
   runShoot(msg);
 }
 
-function runShoot({ id, at, list, poses }) {
+function runShoot({ id, at, list, poses, rec }) {
   if (shoot || !Array.isArray(list)) return;
   ready = { me: false, them: false };
   notice = '';
-  shoot = { id, at, list, poses, timers: [], shown: '' };
+  shoot = { id, at, list, poses, rec: Boolean(rec), timers: [], shown: '' };
   if (S.screen !== 'booth') show('booth');
   list.forEach((i, k) => {
     const wait = at + k * STEP + POSE + COUNT - S.link.hostNow();
     shoot.timers.push(setTimeout(() => snap(i, id), wait));
+    if (rec) shoot.timers.push(setTimeout(() => film(i, id, at + k * STEP), wait - CLIP));
   });
   shoot.timers.push(setTimeout(() => finishShoot(), at + list.length * STEP - S.link.hostNow()));
   shoot.clock = setInterval(tickShoot, 40);
@@ -382,6 +417,16 @@ function tickShoot() {
   paintSlots(shoot.list[k]);
 }
 
+// Records us posing, then sends it across behind the photos.
+async function film(i, id, startAt) {
+  const frames = await recordClip($('video', half(S.role)), startAt, () => S.link.hostNow(), () => shoot?.id === id);
+  if (!frames?.length) return;
+  addFrames(S.clips, { i, id, side: S.role, from: 0, total: frames.length, frames });
+  S.clipAt = Date.now();
+  setTimeout(() => S.link?.sendLater(packets(i, id, S.role, frames)), 200);
+  paintFinish();
+}
+
 async function snap(i, id) {
   if (!shoot || shoot.id !== id) return;
   try {
@@ -395,7 +440,7 @@ async function snap(i, id) {
 }
 
 async function addHalf(i, id, side, raw) {
-  const buf = raw instanceof ArrayBuffer ? raw : raw?.buffer?.slice(raw.byteOffset, raw.byteOffset + raw.byteLength);
+  const buf = bytes(raw);
   if (![0, 1, 2, 3].includes(i) || !['host', 'guest'].includes(side) || !buf || buf.byteLength > 6e6) return;
   let img;
   try {
@@ -416,6 +461,7 @@ async function addHalf(i, id, side, raw) {
   halves.delete(slot);
   if (S.shots[i] && S.shots[i].id > id) return;
   S.shots[i] = { id, host: pair.host, guest: pair.guest };
+  dropOldClips(S.clips, i, id);
   S.saved = false;
   if (developing?.done()) settle();
   else if (complete() && !shoot && !developing && !S.retake && S.screen === 'booth') goFinish();
@@ -499,8 +545,9 @@ function newStrip(tell = true) {
   S.stickers = freshStickers();
   S.rev = 0;
   S.saved = true;
+  S.clips.clear();
+  S.picture = null;
   halves.clear();
-  forgetCells();
   endShoot();
   notice = tell ? '' : `${partnerName('Your partner')} started a new strip.`;
   show('booth');
@@ -594,6 +641,7 @@ function paint() {
     ? S.linkState === 'shaky' ? `${partnerName('They')}: weak connection` : partnerName('Your partner')
     : '';
   $('#frame').classList.toggle('shooting', Boolean(shoot));
+  $('#rec').hidden = !shoot?.rec;
   $('#switch-camera').disabled = Boolean(shoot);
   if (!shoot) paintSlots(S.retake?.[0]);
 
@@ -622,8 +670,8 @@ function paint() {
       : ready.them ? `${partnerName('Your partner')} is ready. Are you?`
       : S.retake ? `Take shot ${S.retake[0] + 1} again` : 'You’re both here';
     $('#ready-text').textContent = notice || (left === 1
-      ? 'One shot. The countdown starts when you’ve both pressed ready.'
-      : `${left === 4 ? 'Four' : left} shots, a few seconds apart. The countdown starts when you’ve both pressed ready.`);
+      ? 'One shot. It starts when you’ve both pressed ready.'
+      : `${left === 4 ? 'Four' : left} shots, a few seconds apart. It starts when you’ve both pressed ready.`);
     $('#ready').setAttribute('aria-pressed', ready.me);
     $('#ready').textContent = ready.me ? 'Not yet, wait' : 'I’m ready';
     $('#lamp-me').textContent = 'You';
@@ -631,6 +679,7 @@ function paint() {
     $('#lamp-them').textContent = partnerName('Them');
     $('#lamp-them').classList.toggle('on', ready.them);
     $('#keep-old').hidden = !S.retake;
+    $('#record').checked = recordOn;
   }
 }
 
@@ -671,6 +720,10 @@ $('#invite-link').addEventListener('focus', (e) => e.target.select());
 $('#ready').addEventListener('click', () => {
   wakeAudio();
   setReady(!ready.me);
+});
+$('#record').addEventListener('change', (e) => {
+  recordOn = e.target.checked;
+  S.link?.send({ t: 'record', on: recordOn });
 });
 $('#keep-old').addEventListener('click', () => {
   S.link.send({ t: 'keep' });

@@ -7,31 +7,30 @@ const CELL_W = 1440; // two 720 x 960 halves side by side
 const CELL_H = 960;
 
 const INK = '#24110e';
-const RED = '#a3161f';
-const CREAM = '#f5ead2';
 
 export const LAYOUTS = {
-  strip: {
-    label: 'Strip', w: 600, h: 1800, sticker: 170, scale: 2, lines: 2,
-    cells: [0, 1, 2, 3].map((i) => [30, 30 + i * 372, 540, 360]),
-    foot: [30, 1512, 540, 258], big: 76,
-  },
-  grid: {
-    label: 'Grid', w: 900, h: 690, sticker: 130, scale: 2, lines: 1,
-    cells: [0, 1, 2, 3].map((i) => [24 + (i % 2) * 432, 24 + (i >> 1) * 288, 420, 276]),
-    foot: [24, 588, 852, 82], big: 40,
-  },
-  card: {
-    label: 'Postcard', w: 900, h: 720, sticker: 170, scale: 2, lines: 1, one: true,
-    cells: [[30, 30, 840, 560]],
-    foot: [30, 592, 840, 102], big: 50,
-  },
-  gif: {
-    label: 'GIF', w: 540, h: 432, sticker: 105, scale: 1, lines: 1, one: true,
-    cells: [[18, 18, 504, 336]],
-    foot: [18, 355, 504, 62], big: 30,
-  },
+  strip: { label: 'Strip', w: 600, h: 1800, cols: 1, rows: 4, margin: 30, gap: 12, sticker: 170, scale: 2, lines: 2, big: 76 },
+  grid: { label: 'Grid', w: 900, h: 690, cols: 2, rows: 2, margin: 24, gap: 12, sticker: 130, scale: 2, lines: 1, big: 40 },
+  card: { label: 'Postcard', w: 900, h: 720, cols: 1, rows: 1, margin: 30, gap: 0, sticker: 170, scale: 2, lines: 1, big: 50, one: true },
+  gif: { label: 'GIF', w: 540, h: 432, cols: 1, rows: 1, margin: 18, gap: 0, sticker: 105, scale: 1, lines: 1, big: 30, one: true },
 };
+
+/** Where the photos and words go for a border width (1 is the normal one). */
+export function plan(name, edge = 1) {
+  const L = LAYOUTS[name];
+  // Wide prints have less room under the photos, so thick grows more gently.
+  const by = edge > 1 && L.lines === 1 ? 1 + (edge - 1) * 0.6 : edge;
+  const m = L.margin * by;
+  const gap = L.gap * by;
+  const w = (L.w - 2 * m - (L.cols - 1) * gap) / L.cols;
+  const h = (w * 2) / 3;
+  const cells = [];
+  for (let i = 0; i < L.cols * L.rows; i++) {
+    cells.push([m + (i % L.cols) * (w + gap), m + Math.floor(i / L.cols) * (h + gap), w, h]);
+  }
+  const top = m + L.rows * h + (L.rows - 1) * gap + L.margin * 0.1;
+  return { m, cells, foot: [m, top, L.w - 2 * m, L.h - top - m * 0.85] };
+}
 
 export const FILTERS = {
   booth: 'Booth',
@@ -107,17 +106,16 @@ function applyFilter(ctx, w, h, name) {
 
 // ---- one frame: both people, side by side ----
 
-const cells = new Map();
+const cells = new WeakMap();
 
 /**
  * In the booth both people see a mirror: host on the left, guest on the right.
  * A print is turned round the way a real camera would see it, so signs and
  * shirts read the right way. `mirror` keeps the mirror view instead.
  */
-export function drawCell(shot, { filter, mirror }, w = CELL_W, h = CELL_H) {
-  const canvas = document.createElement('canvas');
-  canvas.width = w;
-  canvas.height = h;
+export function drawCell(shot, { filter, mirror }, w = CELL_W, h = CELL_H, canvas = document.createElement('canvas')) {
+  if (canvas.width !== w) canvas.width = w;
+  if (canvas.height !== h) canvas.height = h;
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
   ctx.imageSmoothingQuality = 'high';
   if (mirror) {
@@ -131,48 +129,134 @@ export function drawCell(shot, { filter, mirror }, w = CELL_W, h = CELL_H) {
   return canvas;
 }
 
+// Finished photos, kept so moving a sticker doesn't redo the filters. Kept per
+// shot, not per id: all four shots of one countdown have the same id.
 function cellFor(shot, look) {
-  const id = `${shot.id}|${look.filter}|${look.mirror}`;
-  if (!cells.has(id)) {
-    // Only keep the current look: these are big.
-    for (const k of cells.keys()) if (!k.endsWith(`|${look.filter}|${look.mirror}`)) cells.delete(k);
-    if (cells.size > 5) cells.delete(cells.keys().next().value);
-    cells.set(id, drawCell(shot, look));
+  const of = `${look.filter}|${look.mirror}`;
+  let cell = cells.get(shot);
+  if (cell?.of !== of) {
+    cell = { of, canvas: drawCell(shot, look) };
+    cells.set(shot, cell);
   }
-  return cells.get(id);
+  return cell.canvas;
 }
 
-export function forgetCells() {
-  cells.clear();
-}
+// ---- the frame ----
 
-// ---- paper ----
-
-const fill = (ctx, w, h, colour) => {
-  ctx.fillStyle = colour;
-  ctx.fillRect(0, 0, w, h);
+export const COLOURS = {
+  '#f5ead2': 'Cream', '#ffffff': 'White', '#17100e': 'Black', '#a3161f': 'Curtain red',
+  '#f3b8b5': 'Blush', '#ffc64a': 'Marigold', '#a9bd9b': 'Sage', '#17534f': 'Teal',
+  '#a9cfe0': 'Sky', '#223a63': 'Navy', '#c3b1dc': 'Lilac', '#6a4b3d': 'Brown',
 };
 
-export const PAPERS = {
-  cream: { label: 'Cream', ink: INK, soft: '#7b5a45', draw: (c, w, h) => fill(c, w, h, CREAM) },
-  white: { label: 'White', ink: INK, soft: '#6f625d', draw: (c, w, h) => fill(c, w, h, '#ffffff') },
-  black: { label: 'Black', ink: CREAM, soft: '#c9b48f', draw: (c, w, h) => fill(c, w, h, '#17100e') },
-  red: { label: 'Curtain red', ink: '#fff3d8', soft: '#ffd27a', draw: (c, w, h) => fill(c, w, h, RED) },
-  teal: { label: 'Teal', ink: '#fff3d8', soft: '#ffd27a', draw: (c, w, h) => fill(c, w, h, '#17534f') },
+// Ready-made starting points. Everything in them can be changed afterwards.
+export const PRESETS = {
+  cream: { label: 'Cream', frame: '#f5ead2', pattern: 'none', tint: '#a3161f', text: '' },
+  red: { label: 'Curtain', frame: '#a3161f', pattern: 'none', tint: '#ffc64a', text: '' },
+  black: { label: 'Black', frame: '#17100e', pattern: 'none', tint: '#f5ead2', text: '' },
+  airmail: { label: 'Airmail', frame: '#fffaf0', pattern: 'airmail', tint: '#c3202c', text: '#223a63' },
+  gingham: { label: 'Picnic', frame: '#fffaf0', pattern: 'gingham', tint: '#c3202c', text: '#7d0f19' },
+  film: { label: 'Film', frame: '#120d0c', pattern: 'film', tint: '#efe4cb', text: '#ffc64a' },
+  hearts: { label: 'Hearts', frame: '#f3b8b5', pattern: 'hearts', tint: '#a3161f', text: '#7d0f19' },
+  diner: { label: 'Diner', frame: '#ffffff', pattern: 'checks', tint: '#17100e', text: '#a3161f' },
+};
+
+export const SHAPES = { square: 'Square', round: 'Rounded', stamp: 'Stamp' };
+
+const rgb = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+const alpha = (hex, a) => `rgba(${rgb(hex)}, ${a})`;
+const mix = (a, b, k) => `rgb(${rgb(a).map((v, i) => Math.round(v + (rgb(b)[i] - v) * k))})`;
+const light = (hex) => {
+  const [r, g, b] = rgb(hex).map((v) => ((v / 255) ** 2.2));
+  return r * 0.21 + g * 0.72 + b * 0.07 > 0.3;
+};
+
+function roundPath(c, x, y, w, h, r) {
+  c.moveTo(x + r, y);
+  c.arcTo(x + w, y, x + w, y + h, r);
+  c.arcTo(x + w, y + h, x, y + h, r);
+  c.arcTo(x, y + h, x, y, r);
+  c.arcTo(x, y, x + w, y, r);
+  c.closePath();
+}
+
+// Each gets: u, the pattern size; m, the actual border width; tint, its colour.
+export const PATTERNS = {
+  none: { label: 'Plain', draw() {} },
+  stripes: {
+    label: 'Stripes', busy: true,
+    draw(c, w, h, { u, tint }) {
+      const n = Math.max(3, Math.round(w / (u * 0.7)) | 1); // odd, so both edges match
+      c.fillStyle = tint;
+      for (let i = 0; i < n; i += 2) c.fillRect((i * w) / n, 0, w / n, h);
+    },
+  },
+  gingham: {
+    label: 'Gingham', busy: true,
+    draw(c, w, h, { u, tint }) {
+      const s = u * 0.6;
+      c.fillStyle = alpha(tint, 0.42);
+      for (let x = 0; x < w; x += s * 2) c.fillRect(x, 0, s, h);
+      for (let y = 0; y < h; y += s * 2) c.fillRect(0, y, w, s);
+    },
+  },
+  checks: {
+    label: 'Checks', busy: true,
+    draw(c, w, h, { u, tint }) {
+      const s = w / Math.round(w / (u * 0.62));
+      c.fillStyle = tint;
+      for (let y = 0, j = 0; y < h; y += s, j++) {
+        for (let x = (j % 2) * s; x < w; x += s * 2) c.fillRect(x, y, s, s);
+      }
+    },
+  },
+  dots: {
+    label: 'Dots', busy: true,
+    draw(c, w, h, { u, tint }) {
+      const s = u * 0.85;
+      c.fillStyle = tint;
+      c.beginPath();
+      for (let y = 0, j = 0; y < h + s; y += s * 0.86, j++) {
+        for (let x = (j % 2) * (s / 2); x < w + s; x += s) {
+          c.moveTo(x + s * 0.2, y);
+          c.arc(x, y, s * 0.2, 0, Math.PI * 2);
+        }
+      }
+      c.fill();
+    },
+  },
+  hearts: {
+    label: 'Hearts', busy: true,
+    draw(c, w, h, { u, tint }) {
+      const s = u * 0.95;
+      const k = s * 0.3;
+      c.fillStyle = tint;
+      c.beginPath();
+      for (let y = s * 0.4, j = 0; y < h + s; y += s * 0.86, j++) {
+        for (let x = (j % 2 ? 0.95 : 0.45) * s; x < w + s; x += s) {
+          c.moveTo(x, y + k);
+          c.bezierCurveTo(x - k * 1.6, y, x - k * 1.1, y - k, x - k * 0.55, y - k);
+          c.bezierCurveTo(x - k * 0.2, y - k, x, y - k * 0.7, x, y - k * 0.4);
+          c.bezierCurveTo(x, y - k * 0.7, x + k * 0.2, y - k, x + k * 0.55, y - k);
+          c.bezierCurveTo(x + k * 1.1, y - k, x + k * 1.6, y, x, y + k);
+        }
+      }
+      c.fill();
+    },
+  },
   airmail: {
-    label: 'Airmail', ink: '#223a63', soft: '#a3161f',
-    draw(c, w, h, u) {
-      fill(c, w, h, '#fffaf0');
-      const band = u * 0.62;
+    label: 'Airmail',
+    draw(c, w, h, { u, m, tint }) {
+      const band = m * 0.62;
       c.save();
       c.beginPath();
       c.rect(0, 0, w, h);
       c.rect(band, band, w - band * 2, h - band * 2);
       c.clip('evenodd');
       const step = u * 1.1;
-      for (let x = -h, i = 0; x < w + h; x += step, i++) {
+      for (let x = -step * 2, i = 0; x < w + h * 0.6 + step; x += step, i++) {
         if (i % 2) continue;
-        c.fillStyle = i % 4 ? '#c3202c' : '#2b4a80';
+        c.fillStyle = i % 4 ? tint : '#2b4a80';
         c.beginPath();
         c.moveTo(x, 0);
         c.lineTo(x + step, 0);
@@ -183,34 +267,60 @@ export const PAPERS = {
       c.restore();
     },
   },
-  gingham: {
-    label: 'Gingham', ink: '#7d0f19', soft: '#7d0f19', plate: '#fffaf0',
-    draw(c, w, h, u) {
-      fill(c, w, h, '#fffaf0');
-      const s = u * 0.6;
-      c.fillStyle = 'rgba(195, 32, 44, 0.42)';
-      for (let x = 0; x < w; x += s * 2) c.fillRect(x, 0, s, h);
-      for (let y = 0; y < h; y += s * 2) c.fillRect(0, y, w, s);
-    },
-  },
   film: {
-    label: 'Film', ink: '#ffc64a', soft: '#d9c39a',
-    draw(c, w, h, u) {
-      fill(c, w, h, '#120d0c');
-      c.fillStyle = '#efe4cb';
-      const hw = u * 0.38;
+    label: 'Film',
+    draw(c, w, h, { u, m, tint }) {
+      c.fillStyle = tint;
+      const hw = m * 0.38;
       const hh = u * 0.56;
-      for (let y = u * 0.4; y < h - hh; y += u * 1.05) {
-        for (const x of [u * 0.31, w - u * 0.31 - hw]) {
+      const n = Math.round(h / (u * 1.05));
+      for (let i = 0; i < n; i++) {
+        const y = ((i + 0.5) * h) / n - hh / 2;
+        for (const x of [m * 0.31, w - m * 0.31 - hw]) {
           c.beginPath();
-          if (c.roundRect) c.roundRect(x, y, hw, hh, u * 0.1);
-          else c.rect(x, y, hw, hh);
+          roundPath(c, x, y, hw, hh, Math.min(hw, hh) * 0.22);
           c.fill();
         }
       }
     },
   },
+  picture: { label: 'My picture', busy: true, draw() {} },
 };
+
+/** Paints the frame, and says how words should look on top of it. */
+export function drawFrame(ctx, w, h, look, { u, m, picture }) {
+  ctx.fillStyle = look.frame;
+  ctx.fillRect(0, 0, w, h);
+  if (look.pattern === 'picture' && picture) {
+    const k = Math.max(w / picture.width, h / picture.height);
+    ctx.drawImage(picture, (w - picture.width * k) / 2, (h - picture.height * k) / 2, picture.width * k, picture.height * k);
+  } else {
+    PATTERNS[look.pattern].draw(ctx, w, h, { u, m, tint: look.tint });
+  }
+  const ink = look.text || (light(look.frame) ? INK : '#fff3d8');
+  return { ink, soft: mix(ink, look.frame, 0.28), plate: PATTERNS[look.pattern].busy ? look.frame : null };
+}
+
+/** The outline of one photo: square, rounded, or perforated like a stamp. */
+function shapePath(c, shape, x, y, w, h) {
+  c.beginPath();
+  if (shape === 'round') return roundPath(c, x, y, w, h, h * 0.1);
+  if (shape !== 'stamp') return c.rect(x, y, w, h);
+  const step = h / 15;
+  const r = step * 0.3;
+  const nx = Math.round(w / step);
+  const ny = Math.round(h / step);
+  const at = (i, n, size) => ((i + 0.5) * size) / n;
+  c.moveTo(x, y);
+  for (let i = 0; i < nx; i++) c.arc(x + at(i, nx, w), y, r, Math.PI, 0, true);
+  c.lineTo(x + w, y);
+  for (let i = 0; i < ny; i++) c.arc(x + w, y + at(i, ny, h), r, -Math.PI / 2, Math.PI / 2, true);
+  c.lineTo(x + w, y + h);
+  for (let i = nx - 1; i >= 0; i--) c.arc(x + at(i, nx, w), y + h, r, 0, Math.PI, true);
+  c.lineTo(x, y + h);
+  for (let i = ny - 1; i >= 0; i--) c.arc(x, y + at(i, ny, h), r, Math.PI / 2, -Math.PI / 2, true);
+  c.closePath();
+}
 
 // ---- words ----
 
@@ -254,8 +364,8 @@ function wrap(ctx, text, width, maxLines) {
   return { lines, fits };
 }
 
-function drawWords(ctx, layout, look, paper, dates) {
-  const [x, y, w, h] = layout.foot;
+function drawWords(ctx, layout, foot, look, paper, dates) {
+  const [x, y, w, h] = foot;
   const caption = look.caption.trim();
   if (!caption && !dates.length) return;
   const face = FONTS[look.font] || FONTS.sign;
@@ -269,7 +379,7 @@ function drawWords(ctx, layout, look, paper, dates) {
     for (; size > 12; size *= 0.94) {
       ctx.font = `${size}px ${face.css}, "Jost", sans-serif`;
       block = wrap(ctx, caption, roomW, layout.lines);
-      if (block.fits && block.lines.length * size * 1.12 + dateH <= h - 8) break;
+      if (block.fits && block.lines.length * size * 1.12 + dateH * 1.25 <= h - small * 0.9) break;
     }
   }
   const capH = block.lines.length * size * 1.12;
@@ -279,7 +389,7 @@ function drawWords(ctx, layout, look, paper, dates) {
   if (paper.plate) {
     ctx.save();
     ctx.fillStyle = paper.plate;
-    ctx.shadowColor = 'rgba(125, 15, 25, .25)';
+    ctx.shadowColor = 'rgba(36, 17, 14, .25)';
     ctx.shadowBlur = 6;
     const from = Math.max(y + 3, top - small * 0.6);
     ctx.fillRect(x, from, w, Math.min(y + h, top + capH + gap + dateH + small * 0.5) - from);
@@ -309,13 +419,14 @@ function drawWords(ctx, layout, look, paper, dates) {
 // ---- the whole print ----
 
 /**
- * print: { shots, look, stickers, people, taken, pick }
- * Draws at `scale` times the layout's base size.
+ * print: { shots, look, stickers, people, taken, pick, picture }
+ * Draws at `scale` times the layout's base size. For video, `moving` holds a
+ * canvas for each shot that is still in motion, and `flash` whitens the photos.
  */
-export function drawPrint(canvas, print, scale = 1, { hideStickers = false } = {}) {
+export function drawPrint(canvas, print, scale = 1, { moving = null, flash = 0 } = {}) {
   const { shots, look } = print;
   const layout = LAYOUTS[look.layout];
-  const paper = PAPERS[look.paper] || PAPERS.cream;
+  const { m, cells: spots, foot } = plan(look.layout, look.edge);
   const W = Math.round(layout.w * scale);
   const H = Math.round(layout.h * scale);
   if (canvas.width !== W) canvas.width = W;
@@ -324,21 +435,29 @@ export function drawPrint(canvas, print, scale = 1, { hideStickers = false } = {
   ctx.setTransform(scale, 0, 0, scale, 0, 0);
   ctx.imageSmoothingQuality = 'high';
 
-  paper.draw(ctx, layout.w, layout.h, layout.cells[0][0]);
-  layout.cells.forEach(([x, y, w, h], i) => {
-    const shot = shots[layout.one ? print.pick : i];
-    if (!shot) return;
-    ctx.drawImage(cellFor(shot, look), x, y, w, h);
-  });
-  drawWords(ctx, layout, look, paper, dateLines(look.date, print.taken, print.people, layout.lines === 1));
-
-  if (!hideStickers) {
-    for (const s of print.stickers[look.layout]) {
-      ctx.save();
-      ctx.translate(s.x * layout.w, s.y * layout.h);
-      ctx.rotate(s.r);
-      drawSticker(ctx, s.k, layout.sticker * s.s);
-      ctx.restore();
+  const paper = drawFrame(ctx, layout.w, layout.h, look, { u: layout.margin, m, picture: print.picture });
+  spots.forEach(([x, y, w, h], i) => {
+    const n = layout.one ? print.pick : i;
+    if (!shots[n]) return;
+    ctx.save();
+    if (look.shape !== 'square') {
+      shapePath(ctx, look.shape, x, y, w, h);
+      ctx.clip();
     }
+    ctx.drawImage(moving?.[n] || cellFor(shots[n], look), x, y, w, h);
+    if (flash > 0) {
+      ctx.fillStyle = `rgba(255, 255, 255, ${flash})`;
+      ctx.fillRect(x, y, w, h);
+    }
+    ctx.restore();
+  });
+  drawWords(ctx, layout, foot, look, paper, dateLines(look.date, print.taken, print.people, layout.lines === 1));
+
+  for (const s of print.stickers[look.layout]) {
+    ctx.save();
+    ctx.translate(s.x * layout.w, s.y * layout.h);
+    ctx.rotate(s.r);
+    drawSticker(ctx, s.k, layout.sticker * s.s);
+    ctx.restore();
   }
 }
