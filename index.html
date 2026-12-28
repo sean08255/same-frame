@@ -1,0 +1,253 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Same Frame | A photobooth for long-distance couples</title>
+<meta name="description" content="Take a photobooth strip together from two different places. One shared countdown, one strip, no sign-up.">
+<meta name="theme-color" content="#5d0a12">
+<meta property="og:title" content="Same Frame">
+<meta property="og:description" content="Come take a photobooth strip with me. It works from two different places.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://sean08255.github.io/same-frame/">
+<meta property="og:image" content="https://sean08255.github.io/same-frame/img/share.jpg">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="img/icon.svg" type="image/svg+xml">
+<link rel="preload" href="fonts/bowlby-one.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="fonts/jost.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body data-screen="home">
+
+<!-- Outside the booth -->
+<main id="home" class="screen home">
+  <div class="front">
+    <h1 class="sign"><span>Same</span> <span>Frame</span></h1>
+
+    <div class="front-grid">
+      <section class="plate entry" aria-labelledby="entry-title">
+        <h2 id="entry-title">A photobooth for two people in two places</h2>
+        <p id="entry-text">You each open the booth on your own phone or computer. The countdown runs on both screens, and your photos land side by side on one strip.</p>
+
+        <form id="enter-form">
+          <label for="name">Your name <span>(optional, goes on the strip)</span></label>
+          <input id="name" name="name" type="text" maxlength="20" autocomplete="given-name" autocapitalize="words">
+          <button class="btn" id="enter-button" type="submit">Open a booth</button>
+        </form>
+
+        <form id="code-form">
+          <label for="code">Got a code from someone?</label>
+          <div class="row">
+            <input id="code" name="code" type="text" maxlength="80" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="K7M2 P9XQ" aria-describedby="code-error">
+            <button class="btn quiet" type="submit">Join</button>
+          </div>
+          <p id="code-error" class="error" role="alert"></p>
+        </form>
+        <button class="link" id="own-booth" type="button" hidden>Open my own booth instead</button>
+      </section>
+
+      <figure class="sample">
+        <img class="sample-card" src="img/sample-card.jpg" width="900" height="720" alt="">
+        <img class="sample-strip" src="img/sample-strip.jpg" width="600" height="1800" alt="Example photo strip: four frames of two illustrated people, one in daylight and one at night, posing side by side.">
+      </figure>
+    </div>
+  </div>
+
+  <section class="how" aria-labelledby="how-title">
+    <h2 id="how-title">How it works</h2>
+    <ol>
+      <li><b>Send the link.</b> Open a booth, then send its link in whatever chat you already use.</li>
+      <li><b>Both press ready.</b> Four shots, one countdown. The booth tells each of you which way to lean.</li>
+      <li><b>Decorate it together.</b> Pick paper, filters and stickers on the same strip at the same time, then each save a copy.</li>
+    </ol>
+  </section>
+
+  <section class="privacy" aria-labelledby="privacy-title"><div>
+    <h2 id="privacy-title">Where your photos go</h2>
+    <p>Straight from one of you to the other. This site has no accounts and never stores your photos. They live in your two browser tabs, so save your strip before you close the page.</p>
+    <details>
+      <summary>The technical version</summary>
+      <p>To find each other, both browsers contact PeerJS, a free connection service, which sees your IP addresses and the booth code. They also ask address servers run by Google and Cloudflare for your public IP address. None of them receive your photos or names.</p>
+      <p>The video, photos and stickers are encrypted and sent directly between your devices. That also means the two devices can see each other’s IP address. A few strict networks, like some at work or school, block direct connections, and then the booth can’t open.</p>
+      <p>Anyone with your booth link can step into the empty side, so only send it to your person.</p>
+    </details>
+  </div></section>
+
+  <footer>
+    <p>Made by <a href="https://sean08255.github.io/portfolio/">Sean Calvin</a>. AI-assisted code and art.</p>
+  </footer>
+</main>
+
+<!-- Inside the booth -->
+<main id="booth" class="screen booth" hidden>
+  <header class="bar">
+    <p class="sign small"><span>Same</span> <span>Frame</span></p>
+    <div class="tools">
+      <button class="tool" id="switch-camera" type="button" hidden>Switch camera</button>
+      <button class="tool" id="sound" type="button" aria-pressed="true">Sound on</button>
+      <button class="tool" id="leave" type="button">Leave</button>
+    </div>
+  </header>
+
+  <div class="stage">
+    <div class="frame" id="frame">
+      <div class="half" data-side="host">
+        <video playsinline muted autoplay disablepictureinpicture></video>
+        <img class="still" alt="" hidden>
+        <div class="drape"></div>
+        <span class="tag"></span>
+      </div>
+      <div class="half" data-side="guest">
+        <video playsinline muted autoplay disablepictureinpicture></video>
+        <img class="still" alt="" hidden>
+        <div class="drape"></div>
+        <span class="tag"></span>
+      </div>
+      <div class="count" id="count" aria-hidden="true"></div>
+    </div>
+
+    <ol class="slots" id="slots" aria-label="Shots taken"></ol>
+
+    <section class="plate panel" id="panel" aria-live="polite">
+      <div data-panel="notice">
+        <h2 id="notice-title"></h2>
+        <p id="notice-text"></p>
+        <div class="row">
+          <button class="btn" id="notice-action" type="button" hidden></button>
+          <button class="btn quiet" id="notice-copy" type="button" hidden>Copy the link</button>
+        </div>
+      </div>
+
+      <div data-panel="invite" hidden>
+        <h2 id="invite-title">Send this link to your person</h2>
+        <p id="invite-text"></p>
+        <div class="row">
+          <input id="invite-link" type="text" readonly aria-label="Booth link">
+          <button class="btn" id="invite-copy" type="button">Copy link</button>
+          <button class="btn quiet" id="invite-share" type="button" hidden>Share</button>
+        </div>
+        <p class="fine">Or read them the code: <b id="invite-code"></b></p>
+      </div>
+
+      <div data-panel="ready" hidden>
+        <h2 id="ready-title"></h2>
+        <p id="ready-text"></p>
+        <div class="row ready-row">
+          <button class="btn big" id="ready" type="button" aria-pressed="false">I’m ready</button>
+          <ul class="lamps" aria-label="Who is ready">
+            <li id="lamp-me"></li>
+            <li id="lamp-them"></li>
+          </ul>
+          <button class="btn quiet" id="keep-old" type="button" hidden>Keep the old shot</button>
+        </div>
+      </div>
+
+      <div data-panel="shoot" hidden>
+        <p class="shot-number" id="shot-number"></p>
+        <h2 id="pose"></h2>
+      </div>
+    </section>
+  </div>
+</main>
+
+<!-- Decorating -->
+<main id="finish" class="screen finish" hidden>
+  <header class="bar">
+    <p class="sign small"><span>Same</span> <span>Frame</span></p>
+    <p class="with" id="with" aria-live="polite"></p>
+    <div class="tools">
+      <button class="tool" id="again" type="button">New photos</button>
+      <button class="tool" id="finish-leave" type="button">Leave</button>
+    </div>
+  </header>
+
+  <div class="bench">
+    <div class="easel" id="easel">
+      <div class="print" id="print-wrap">
+        <canvas id="print" tabindex="0" role="img" aria-label="Your print"></canvas>
+        <div class="grip" id="grip" hidden>
+          <button type="button" class="grip-turn" id="grip-turn" aria-label="Drag to resize and turn"></button>
+        </div>
+      </div>
+    </div>
+
+    <section class="plate kit" aria-label="Decorate">
+      <div class="tabs" role="tablist" aria-label="Decorate">
+        <button role="tab" id="tab-layout" aria-controls="pane-layout" aria-selected="true">Layout</button>
+        <button role="tab" id="tab-look" aria-controls="pane-look" aria-selected="false" tabindex="-1">Look</button>
+        <button role="tab" id="tab-stickers" aria-controls="pane-stickers" aria-selected="false" tabindex="-1">Stickers</button>
+        <button role="tab" id="tab-words" aria-controls="pane-words" aria-selected="false" tabindex="-1">Words</button>
+        <button role="tab" id="tab-shots" aria-controls="pane-shots" aria-selected="false" tabindex="-1">Shots</button>
+      </div>
+
+      <div class="panes">
+        <div role="tabpanel" id="pane-layout" aria-labelledby="tab-layout">
+          <div class="choices layouts" id="layouts" role="group" aria-label="Layout"></div>
+          <div id="pick-wrap" hidden>
+            <h3>Which shot?</h3>
+            <div class="choices picks" id="picks" role="group" aria-label="Which shot"></div>
+          </div>
+        </div>
+
+        <div role="tabpanel" id="pane-look" aria-labelledby="tab-look" hidden>
+          <h3>Filter</h3>
+          <div class="choices filters" id="filters" role="group" aria-label="Filter"></div>
+          <h3>Paper</h3>
+          <div class="choices papers" id="papers" role="group" aria-label="Paper"></div>
+        </div>
+
+        <div role="tabpanel" id="pane-stickers" aria-labelledby="tab-stickers" hidden>
+          <div class="sticker-tools" id="sticker-tools" hidden>
+            <button class="tool" type="button" data-do="smaller">Smaller</button>
+            <button class="tool" type="button" data-do="bigger">Bigger</button>
+            <button class="tool" type="button" data-do="left" aria-label="Turn left">↺</button>
+            <button class="tool" type="button" data-do="right" aria-label="Turn right">↻</button>
+            <button class="tool" type="button" data-do="remove">Remove</button>
+          </div>
+          <p class="fine" id="sticker-hint">Tap a sticker to add it, then drag it into place.</p>
+          <div class="choices sheet" id="sheet" role="group" aria-label="Stickers"></div>
+        </div>
+
+        <div role="tabpanel" id="pane-words" aria-labelledby="tab-words" hidden>
+          <label for="caption">Caption</label>
+          <input id="caption" type="text" maxlength="48" autocomplete="off">
+          <h3>Lettering</h3>
+          <div class="choices words" id="fonts" role="group" aria-label="Lettering"></div>
+          <h3>Date</h3>
+          <div class="choices words" id="dates" role="group" aria-label="Date"></div>
+        </div>
+
+        <div role="tabpanel" id="pane-shots" aria-labelledby="tab-shots" hidden>
+          <p class="fine" id="retake-hint">Not happy with one? Take it again, both of you.</p>
+          <div class="choices retakes" id="retakes"></div>
+          <label class="check"><input type="checkbox" id="mirror"> Mirror view, like you saw in the booth <span>(writing will read backwards)</span></label>
+        </div>
+      </div>
+
+      <div class="save">
+        <button class="btn big" id="save" type="button">Save strip</button>
+        <button class="btn quiet" id="share" type="button" hidden>Share</button>
+        <p class="fine" id="save-note" role="status"></p>
+      </div>
+    </section>
+  </div>
+</main>
+
+<div id="flash" aria-hidden="true"></div>
+
+<dialog id="ask">
+  <form method="dialog" class="plate">
+    <h2 id="ask-title"></h2>
+    <p id="ask-text"></p>
+    <div class="row">
+      <button class="btn" id="ask-yes" value="yes"></button>
+      <button class="btn quiet" value="no" id="ask-no"></button>
+    </div>
+  </form>
+</dialog>
+
+<noscript><p class="noscript">The booth needs JavaScript to use your camera.</p></noscript>
+<script src="vendor/peerjs.min.js" defer></script>
+<script type="module" src="js/app.js"></script>
+</body>
+</html>
