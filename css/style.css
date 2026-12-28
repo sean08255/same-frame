@@ -241,6 +241,14 @@ footer a { color: var(--bulb); }
   text-shadow: 0 0.04em 0 var(--ink);
   pointer-events: none;
 }
+.rec {
+  position: absolute; top: 0.5rem; left: 0.5rem;
+  display: flex; align-items: center; gap: 0.4rem;
+  padding: 0.05rem 0.6rem; border-radius: 5px;
+  background: rgba(26, 5, 6, 0.72); color: var(--enamel); font-size: 0.95rem; font-weight: 500;
+}
+.rec::before { content: ""; width: 0.7rem; height: 0.7rem; border-radius: 50%; background: #ff3b30; animation: blink 1.2s steps(2, jump-none) infinite; }
+@keyframes blink { to { opacity: 0.25; } }
 .count.tick { animation: tick 0.95s ease-out; }
 @keyframes tick { from { transform: scale(1.18); } 25% { transform: scale(1); } }
 
@@ -282,7 +290,7 @@ footer a { color: var(--bulb); }
 .with::before { content: ""; display: inline-block; width: 0.65rem; height: 0.65rem; border-radius: 50%; background: #b9a98a; margin-right: 0.45rem; }
 .with.here::before { background: var(--bulb); box-shadow: 0 0 9px 2px rgba(255, 198, 74, 0.6); }
 .bench { flex: 1; min-height: 0; display: grid; grid-template-rows: minmax(0, 1fr) auto; }
-.easel { min-height: 0; min-width: 0; padding: 0.4rem 1rem 1rem; display: grid; place-items: center; }
+.easel { position: relative; min-height: 0; min-width: 0; padding: 0.4rem 1rem 1rem; display: grid; place-items: center; }
 .print { position: relative; box-shadow: 0 12px 28px rgba(5, 20, 19, 0.55); animation: develop 1.1s cubic-bezier(0.2, 0.7, 0.2, 1); }
 @keyframes develop { from { transform: translateY(-60%); opacity: 0; } }
 .print canvas { display: block; touch-action: none; cursor: grab; }
@@ -293,16 +301,23 @@ footer a { color: var(--bulb); }
   border: 3px solid var(--ink); background: var(--bulb); pointer-events: auto; touch-action: none; cursor: nwse-resize; padding: 0;
 }
 .grip-turn::after { content: ""; position: absolute; inset: -7px; }
+/* Photo or video. Beside a strip, above anything wider. */
+.mode { position: absolute; z-index: 2; top: 0.3rem; left: 50%; transform: translateX(-50%); display: flex; padding: 3px; gap: 3px; border-radius: 11px; background: rgba(5, 20, 19, 0.55); }
+.mode button { min-height: 42px; min-width: 5rem; padding: 0.2rem 0.7rem; border: 0; border-radius: 8px; background: none; color: var(--enamel); font-weight: 500; white-space: nowrap; }
+.mode [aria-pressed="true"] { background: var(--bulb); color: var(--ink); font-weight: 600; }
+.mode button:disabled { opacity: 0.75; cursor: default; }
+.with-mode:not([data-layout="strip"]) { padding-top: 3.8rem; }
+[data-layout="strip"] .mode { flex-direction: column; left: 0.8rem; transform: none; }
 /* Phones: a whole strip is too small to place stickers on, so zoom and scroll. */
 .easel.zoomed { overflow-y: auto; place-items: start center; overscroll-behavior: contain; }
 .easel.zoomed canvas { touch-action: pan-y; }
 
 .kit { border-radius: 16px 16px 0 0; padding: 0.7rem 1rem max(0.8rem, env(safe-area-inset-bottom)); display: flex; flex-direction: column; min-height: 0; }
 .tabs { display: flex; gap: 0.15rem; border-bottom: 2px solid #dcc99e; overflow-x: auto; scrollbar-width: none; }
-.tabs button { flex: 1 0 auto; min-height: 46px; padding: 0.3rem 0.65rem; background: none; border: 0; border-bottom: 4px solid transparent; margin-bottom: -2px; font-weight: 500; color: var(--ink-soft); }
+.tabs button { flex: 1 0 auto; min-height: 46px; padding: 0.3rem 0.4rem; font-size: 1.05rem; background: none; border: 0; border-bottom: 4px solid transparent; margin-bottom: -2px; font-weight: 500; color: var(--ink-soft); }
 .tabs [aria-selected="true"] { color: var(--ink); border-color: var(--curtain); font-weight: 600; }
 .panes { height: 11.6rem; overflow-y: auto; padding: 0.8rem 0.2rem; overscroll-behavior: contain; }
-.panes h3:first-child { margin-top: 0; }
+.panes > div > h3:first-child { margin-top: 0; }
 .choices { display: grid; gap: 0.6rem; grid-template-columns: repeat(auto-fill, minmax(5.4rem, 1fr)); }
 .choices button {
   background: #fffdf6; border: 2px solid #d8c69c; border-radius: 9px; padding: 0.4rem 0.3rem;
@@ -315,6 +330,19 @@ footer a { color: var(--bulb); }
 .sheet button { background: #e8d8b4; border-color: transparent; }
 .layouts { grid-template-columns: repeat(4, 1fr); }
 .words { grid-template-columns: repeat(3, 1fr); }
+.presets { grid-template-columns: repeat(auto-fill, minmax(5rem, 1fr)); }
+.colours { display: grid; grid-template-columns: repeat(auto-fill, minmax(44px, 1fr)); gap: 0.5rem; }
+.colours > * { height: 44px; margin: 0; padding: 0; border: 2px solid #b79f78; border-radius: 9px; font-size: 1rem; overflow: hidden; position: relative; }
+.colours [aria-pressed="true"], .colours .on { border-color: #fffdf6; box-shadow: 0 0 0 3px var(--curtain); }
+.colours .auto { background: #fffdf6; }
+.any { background: conic-gradient(#e2574c, #ffc64a, #6fae6a, #3f8fc4, #8a62b8, #e2574c); }
+.any::after { content: ""; position: absolute; inset: 7px; border-radius: 5px; background: var(--own, transparent); }
+.any input { position: absolute; inset: -8px; width: calc(100% + 16px); height: calc(100% + 16px); opacity: 0; cursor: pointer; }
+.any:focus-within { outline: 3px solid var(--teal); outline-offset: 3px; }
+.edge { display: flex; align-items: center; gap: 0.8rem; }
+.edge input { flex: 1; min-width: 0; height: 44px; accent-color: var(--curtain); }
+h3 label { margin: 0; }
+#picture-note { margin-top: 0.5rem; }
 .sticker-tools { display: grid; grid-template-columns: 1.3fr 1.2fr 0.8fr 0.8fr 1.3fr; gap: 0.4rem; margin-bottom: 0.8rem; }
 .sticker-tools .tool { padding-inline: 0.2rem; }
 .picks, .retakes { grid-template-columns: repeat(4, 1fr); }
@@ -323,6 +351,7 @@ footer a { color: var(--bulb); }
 #sticker-hint { margin-bottom: 0.6rem; }
 .check { font-weight: 500; margin: 1rem 0 0; display: block; }
 .check input { width: 1.25rem; height: 1.25rem; accent-color: var(--curtain); vertical-align: -0.2rem; margin: 0 0.35rem 0 0; }
+.check.film { margin-top: 0.7rem; }
 .save { display: flex; flex-wrap: wrap; gap: 0.4rem 0.7rem; align-items: center; padding-top: 0.7rem; border-top: 2px solid #dcc99e; }
 .save .btn.big { flex: 1 1 10rem; }
 .save .fine { flex-basis: 100%; }
@@ -339,7 +368,32 @@ footer a { color: var(--bulb); }
   .finish .bar .sign.small { display: none; }
   .bar { gap: 0.5rem; }
   .tool { padding-inline: 0.6rem; }
+  .tabs button { font-size: 1rem; }
   .front-grid { gap: 2.2rem; }
+}
+
+/* Small phones: keep the ready button on screen. */
+@media (max-width: 30rem) and (max-height: 42rem) {
+  .slots { margin-top: 0.9rem; }
+  .slots li { max-height: 2rem; }
+  .panel { margin-top: 0.7rem; padding: 0.8rem 1rem; }
+  .panel h2 { font-size: 1.35rem; }
+  .panel p, .check.film { font-size: 1.05rem; line-height: 1.35; }
+  .check.film { margin-top: 0.4rem; }
+  .panel .row { margin-top: 0.7rem; }
+  .panel .btn.big { min-height: 50px; font-size: 1.15rem; padding-inline: 1.2rem; }
+}
+
+/* Laptops: the panel beside the picture, so the picture can be big. */
+@media (min-width: 60rem) and (max-height: 52rem) {
+  .stage {
+    width: 100%; max-width: 78rem;
+    display: grid; gap: 0 1.4rem; align-items: start; justify-content: center;
+    grid-template: auto 1fr / min(62%, calc((100vh - 7rem) * 1.5)) minmax(18rem, 25rem);
+  }
+  .frame { grid-row: 1 / 3; }
+  .slots { margin: 11px 0 0; }
+  .panel { margin: 1.1rem 0 0; }
 }
 
 /* Phones held sideways: controls beside the picture instead of under it. */
@@ -352,7 +406,12 @@ footer a { color: var(--bulb); }
   }
   .frame { grid-row: 1 / 3; }
   .slots { margin: 0.6rem 0 0; }
-  .panel { margin: 0.7rem 0 0; min-height: 0; padding: 1rem; }
+  .panel { margin: 0.6rem 0 0; min-height: 0; padding: 0.7rem 0.9rem; }
+  .panel h2 { font-size: 1.25rem; }
+  .panel p { line-height: 1.3; }
+  .panel .row { margin-top: 0.6rem; }
+  .check.film { margin-top: 0.4rem; }
+  .panel .btn.big { min-height: 48px; font-size: 1.1rem; }
   .bench { grid-template: minmax(0, 1fr) / minmax(0, 1fr) 24rem; gap: 0; padding: 0 0.6rem 0.6rem 0; }
   .easel { padding: 0.2rem 1rem 0; }
   .kit { border-radius: 14px; padding: 0.4rem 0.9rem 0.6rem; }
